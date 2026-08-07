@@ -1,26 +1,18 @@
-#ifndef QUEUE_H
-#define QUEUE_H
+#ifndef UTHREAD_QUEUE_H
+#define UTHREAD_QUEUE_H
 
 #include "tcb.h"
 
-typedef struct tqueue {
-
+typedef struct {
     tcb_t *head;
-
     tcb_t *tail;
-
-    int count;
-
+    int    count;
 } tqueue_t;
 
-void queue_init(tqueue_t *q);
-
-void queue_push(tqueue_t *q, tcb_t *t);
-
+void   queue_init(tqueue_t *q);
+void   queue_push(tqueue_t *q, tcb_t *t);
 tcb_t *queue_pop(tqueue_t *q);
+int    queue_empty(tqueue_t *q);
+void   queue_remove(tqueue_t *q, tcb_t *t);
 
-int queue_empty(tqueue_t *q);
-
-void queue_remove(tqueue_t *q, tcb_t *t);
-
-#endif
+#endif 
