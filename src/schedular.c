@@ -1,186 +1,177 @@
-/*
- * src/scheduler.c
- *
- * Heart of the user-level thread runtime.
- * Implements a round-robin scheduler built on top of the ready/blocked
- * queues (queue.c) and the ucontext-based context switch layer (context.c).
- *
- * Expects the following to exist in include/:
- *   thread.h     - thread_t, thread_state enum, thread_self()
- *   scheduler.h  - public API declared below
- *   queue.h      - simple linked-list queue: push(), pop(), remove(), is_empty()
- *   context.h    - switch_context(from, to)
- *   common.h     - shared macros / error handling
- */
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <signal.h>
-#include <sys/time.h>
-#include <ucontext.h>
-
-#include "common.h"
-#include "thread.h"
 #include "scheduler.h"
 #include "queue.h"
-#include "context.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <signal.h>
+#include <sys/time.h>
 
-static queue_t ready_queue;
-static queue_t blocked_queue;
+#define MAX_THREADS      1024
+#define SCHED_STACK_SIZE (256 * 1024)
 
-static thread_t *current_thread = NULL;  
-static thread_t *idle_thread    = NULL;   
+static tqueue_t    ready_q;
+static tcb_t       *all_threads[MAX_THREADS];
+static int          all_count = 0;
 
-static ucontext_t scheduler_context;    
+static tcb_t        *current = NULL;
+static ucontext_t    sched_ctx;  
+static ucontext_t    main_ctx;    
+static char          *sched_stack = NULL;
+static uthread_t     tid_counter = 1;
 
-static volatile sig_atomic_t scheduling_disabled = 0; 
-
-#define TIME_SLICE_MS 10
-
-static thread_t *pick_next(void);
-static void timer_handler(int signum);
-static void install_timer(void);
+static int quantum_usec = 0;
+static void scheduler_loop(void);
 
 void scheduler_init(void)
 {
-    queue_init(&ready_queue);
-    queue_init(&blocked_queue);
-
-    current_thread = NULL;
-    idle_thread = NULL;
-
-    getcontext(&scheduler_context);
-
-    install_timer();
+    queue_init(&ready_q);
+    all_count   = 0;
+    current     = NULL;
+    tid_counter = 1;
+    sched_stack = malloc(SCHED_STACK_SIZE);
+    getcontext(&sched_ctx);
+    sched_ctx.uc_stack.ss_sp   = sched_stack;
+    sched_ctx.uc_stack.ss_size = SCHED_STACK_SIZE;
+    sched_ctx.uc_link          = NULL;
+    makecontext(&sched_ctx, scheduler_loop, 0);
 }
 
-void scheduler_add_ready(thread_t *t)
+void scheduler_cleanup(void)
 {
-    if (t == NULL)
-        return;
-
-    scheduler_disable();
-    t->state = THREAD_READY;
-    enqueue(&ready_queue, t);
-    scheduler_enable();
-}
-
-void scheduler_block_current(queue_t *wait_queue)
-{
-    thread_t *self = current_thread;
-
-    scheduler_disable();
-
-    self->state = THREAD_BLOCKED;
-
-    if (wait_queue != NULL)
-        enqueue(wait_queue, self);
-    else
-        enqueue(&blocked_queue, self);
-
-    scheduler_enable();
-
-    schedule();
-}
-
-static thread_t *pick_next(void)
-{
-    thread_t *next = dequeue(&ready_queue);
-
-    if (next == NULL)
-        return idle_thread;
-
-    return next;
-}
-
-void schedule(void)
-{
-    thread_t *prev = current_thread;
-    thread_t *next;
-
-    scheduler_disable();
-
-    if (prev != NULL && prev->state == THREAD_RUNNING) {
-        prev->state = THREAD_READY;
-        enqueue(&ready_queue, prev);
+    for (int i = 0; i < all_count; i++) {
+        tcb_destroy(all_threads[i]);
+        all_threads[i] = NULL;
     }
+    all_count = 0;
 
-    next = pick_next();
+    free(sched_stack);
+    sched_stack = NULL;
+}
 
-    if (next == NULL) {
-        scheduler_enable();
-        return;
-    }
+uthread_t scheduler_alloc_tid(void)
+{
+    return tid_counter++;
+}
 
-    next->state = THREAD_RUNNING;
-    current_thread = next;
-
-    scheduler_enable();
-
-    if (prev == next) {
-        return;
-    }
-
-    if (prev == NULL) {
-        setcontext(&next->context);
+void scheduler_register(tcb_t *t)
+{
+    if (all_count < MAX_THREADS) {
+        all_threads[all_count++] = t;
     } else {
-        switch_context(&prev->context, &next->context);
+        fprintf(stderr, "[uthread] too many threads (max %d)\n", MAX_THREADS);
     }
-
 }
 
-thread_t *scheduler_current(void)
+tcb_t *scheduler_find(uthread_t tid)
 {
-    return current_thread;
+    for (int i = 0; i < all_count; i++) {
+        if (all_threads[i]->tid == tid) return all_threads[i];
+    }
+    return NULL;
 }
 
-void scheduler_set_idle(thread_t *t)
+tcb_t *scheduler_current(void) { return current; }
+int    scheduler_thread_count(void) { return all_count; }
+
+void scheduler_add_ready(tcb_t *t)
 {
-    idle_thread = t;
+    t->state = TS_READY;
+    queue_push(&ready_q, t);
 }
 
-void scheduler_disable(void)
+void scheduler_yield_to_next(tstate_t new_state_for_current)
 {
-    sigset_t mask;
-    sigemptyset(&mask);
-    sigaddset(&mask, SIGALRM);
-    sigprocmask(SIG_BLOCK, &mask, NULL);
-    scheduling_disabled = 1;
+    tcb_t *self = current;
+    if (!self) return;
+    self->state = new_state_for_current;
+    if (new_state_for_current == TS_READY) {
+        queue_push(&ready_q, self);
+    }
+    swapcontext(&self->context, &sched_ctx);
 }
 
-void scheduler_enable(void)
+static int any_thread_alive(void)
 {
-    sigset_t mask;
-    sigemptyset(&mask);
-    sigaddset(&mask, SIGALRM);
-    scheduling_disabled = 0;
-    sigprocmask(SIG_UNBLOCK, &mask, NULL);
+    for (int i = 0; i < all_count; i++) {
+        tstate_t s = all_threads[i]->state;
+        if (s == TS_READY || s == TS_RUNNING || s == TS_BLOCKED) return 1;
+    }
+    return 0;
 }
 
-static void timer_handler(int signum)
+static void scheduler_loop(void)
 {
-    (void)signum;
-
-    if (scheduling_disabled)
-        return;
-
-    schedule();
+    for (;;) {
+        if (queue_empty(&ready_q)) {
+            if (!any_thread_alive()) {
+                current = NULL;
+                setcontext(&main_ctx); 
+            }
+            fprintf(stderr,
+                "[uthread] scheduler: no ready thread but %d thread(s) still "
+                "blocked -- likely deadlock\n", all_count);
+            current = NULL;
+            setcontext(&main_ctx);
+        }
+        tcb_t *next = queue_pop(&ready_q);
+        current = next;
+        next->state = TS_RUNNING;
+        swapcontext(&sched_ctx, &next->context);
+    }
 }
 
-static void install_timer(void)
+void scheduler_run(void)
 {
+    swapcontext(&main_ctx, &sched_ctx);
+    current = NULL;
+}
+
+static void alarm_handler(int signo)
+{
+    (void)signo;
+    if (current) {
+        scheduler_yield_to_next(TS_READY);
+    }
+}
+
+void scheduler_enable_preemption(int usec)
+{
+    quantum_usec = usec;
+
     struct sigaction sa;
-    struct itimerval timer;
-
-    sa.sa_handler = timer_handler;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = alarm_handler;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = SA_RESTART;
     sigaction(SIGALRM, &sa, NULL);
 
-    timer.it_value.tv_sec = 0;
-    timer.it_value.tv_usec = TIME_SLICE_MS * 1000;
-    timer.it_interval.tv_sec = 0;
-    timer.it_interval.tv_usec = TIME_SLICE_MS * 1000;
-
+    struct itimerval timer;
+    timer.it_value.tv_sec  = usec / 1000000;
+    timer.it_value.tv_usec = usec % 1000000;
+    timer.it_interval      = timer.it_value;
     setitimer(ITIMER_REAL, &timer, NULL);
+}
+
+void scheduler_disable_preemption(void)
+{
+    struct itimerval timer;
+    memset(&timer, 0, sizeof(timer));
+    setitimer(ITIMER_REAL, &timer, NULL);
+    signal(SIGALRM, SIG_DFL);
+}
+
+void scheduler_disable_signal(void)
+{
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGALRM);
+    sigprocmask(SIG_BLOCK, &set, NULL);
+}
+
+void scheduler_enable_signal(void)
+{
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGALRM);
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
 }
