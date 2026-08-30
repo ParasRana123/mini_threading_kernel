@@ -1,0 +1,18 @@
+# Build artifacts
+*.o
+*.a
+*.so
+*.dylib
+
+# Binaries
+ex1_basic
+ex2_producer_consumer
+ex3_preemption
+ex4_join
+test_runner
+
+# IDE / editor files
+.vscode/
+.idea/
+*.swp
+*~
