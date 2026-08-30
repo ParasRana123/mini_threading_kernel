@@ -11,6 +11,10 @@ ex3_preemption
 ex4_join
 test_runner
 
+# Python
+__pycache__/
+*.pyc
+
 # IDE / editor files
 .vscode/
 .idea/

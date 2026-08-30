@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Microkernel Threading Runtime | Interactive Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="index.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Top Navbar -->
+        <header class="navbar">
+            <div class="nav-brand">
+                <div class="logo-icon">
+                    <div class="core-pulse"></div>
+                    <span class="logo-text">μK</span>
+                </div>
+                <div class="brand-titles">
+                    <div class="brand-name">Microkernel Threading Runtime</div>
+                    <div class="brand-sub">N:1 User-Level POSIX Cooperative & Preemptive Scheduler</div>
+                </div>
+            </div>
+
+            <div class="nav-stats">
+                <div class="stat-pill">
+                    <span class="stat-label">STATUS</span>
+                    <span class="stat-value status-idle" id="kernelStatusBadge">IDLE</span>
+                </div>
+                <div class="stat-pill">
+                    <span class="stat-label">CONTEXT SWAPS</span>
+                    <span class="stat-value" id="navContextSwitches">0</span>
+                </div>
+                <div class="stat-pill">
+                    <span class="stat-label">ACTIVE THREADS</span>
+                    <span class="stat-value" id="navActiveThreads">0</span>
+                </div>
+                <div class="stat-pill">
+                    <span class="stat-label">TICK</span>
+                    <span class="stat-value highlight" id="navCurrentTick">0</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Scenario & Playback Control Bar -->
+        <section class="control-bar glass-panel">
+            <div class="control-group scenario-group">
+                <label for="scenarioSelect" class="control-label">Scenario Preset</label>
+                <select id="scenarioSelect" class="styled-select">
+                    <option value="cooperative">1. Cooperative Round-Robin</option>
+                    <option value="producer_consumer">2. Mutex & Condvar Bounded Buffer</option>
+                    <option value="preemption">3. SIGALRM Preemption & Semaphore</option>
+                    <option value="join">4. Thread Join & Retval Collection</option>
+                    <option value="custom">5. Custom Interactive Thread Lab</option>
+                </select>
+            </div>
+
+            <div class="control-divider"></div>
+
+            <div class="control-group playback-group">
+                <button id="btnPlayPause" class="btn btn-primary" title="Play / Pause Simulation">
+                    <span id="playIcon">▶</span> <span id="playText">Play</span>
+                </button>
+                <button id="btnStepBack" class="btn btn-secondary" title="Step Backward">
+                    <span>⏮</span> Step Back
+                </button>
+                <button id="btnStepForward" class="btn btn-secondary" title="Step Forward">
+                    Step Next <span>⏭</span>
+                </button>
+                <button id="btnReset" class="btn btn-ghost" title="Reset Simulation">
+                    <span>↺</span> Reset
+                </button>
+            </div>
+
+            <div class="control-divider"></div>
+
+            <div class="control-group param-group">
+                <div class="param-item">
+                    <label for="speedSelect" class="control-label">Speed: <span id="speedVal">1.0x</span></label>
+                    <input type="range" id="speedSlider" min="0.25" max="3" step="0.25" value="1.0" class="styled-range">
+                </div>
+                <div class="param-item">
+                    <label for="quantumSlider" class="control-label">Quantum: <span id="quantumVal">4 ticks</span></label>
+                    <input type="range" id="quantumSlider" min="1" max="8" step="1" value="4" class="styled-range">
+                </div>
+            </div>
+
+            <div class="control-divider"></div>
+
+            <div class="control-group actions-group">
+                <button id="btnRunBinary" class="btn btn-accent" title="Run compiled C binary in Linux WSL">
+                    <span>⚡</span> Run C Binary
+                </button>
+                <button id="btnOpenCustomModal" class="btn btn-outline" title="Add Custom Thread" style="display: none;">
+                    <span>+</span> Add Thread
+                </button>
+            </div>
+        </section>
+
+        <!-- Main Dashboard Layout -->
+        <main class="dashboard-grid">
+            <!-- Left Column: CPU, Queues, Synchronization Primitives, Timeline -->
+            <div class="main-column">
+                <!-- CPU Core & Context Switching Panel -->
+                <div class="grid-row-2">
+                    <div class="panel glass-panel cpu-panel">
+                        <div class="panel-header">
+                            <div class="panel-title">
+                                <span class="panel-icon">⚡</span> CPU Core Execution
+                            </div>
+                            <div class="panel-badge" id="cpuStateBadge">CPU IDLE</div>
+                        </div>
+                        <div class="cpu-body">
+                            <div class="cpu-core-visual" id="cpuCoreVisual">
+                                <div class="cpu-glow"></div>
+                                <div class="cpu-content">
+                                    <div class="cpu-sub">EXECUTING THREAD</div>
+                                    <div class="cpu-thread-name" id="cpuThreadName">None</div>
+                                    <div class="cpu-thread-tid" id="cpuThreadTid">TID: --</div>
+                                    <div class="quantum-meter-container">
+                                        <div class="quantum-label">Quantum Slice Remaining: <span id="quantumRemainingText">--</span></div>
+                                        <div class="quantum-bar-bg">
+                                            <div class="quantum-bar-fill" id="quantumBarFill" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="context-cards">
+                                <div class="context-card" id="cardMainCtx">
+                                    <div class="ctx-type">HOST CONTEXT</div>
+                                    <div class="ctx-name">main_ctx</div>
+                                    <div class="ctx-status" id="mainCtxStatus">Waiting in uthread_run()</div>
+                                </div>
+                                <div class="context-card active-ctx" id="cardSchedCtx">
+                                    <div class="ctx-type">SCHEDULER CONTEXT</div>
+                                    <div class="ctx-name">sched_ctx</div>
+                                    <div class="ctx-status" id="schedCtxStatus">Active Round-Robin Engine</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Intrusive FIFO Ready Queue -->
+                    <div class="panel glass-panel ready-queue-panel">
+                        <div class="panel-header">
+                            <div class="panel-title">
+                                <span class="panel-icon">📋</span> Ready Queue (FIFO Intrusive)
+                            </div>
+                            <div class="panel-badge count-badge" id="readyQueueCount">0 Threads</div>
+                        </div>
+                        <div class="queue-container" id="readyQueueList">
+                            <div class="empty-state">No threads currently in Ready Queue</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Synchronization Primitives (Mutexes, Condvars, Semaphores) -->
+                <div class="panel glass-panel sync-panel">
+                    <div class="panel-header">
+                        <div class="panel-title">
+                            <span class="panel-icon">🔒</span> Synchronization Primitives & Wait Queues
+                        </div>
+                    </div>
+                    <div class="sync-grid">
+                        <!-- Mutex -->
+                        <div class="sync-card" id="mutexCard">
+                            <div class="sync-card-header">
+                                <div class="sync-name">uthread_mutex_t (m1)</div>
+                                <span class="sync-status status-unlocked" id="mutexStatus">UNLOCKED</span>
+                            </div>
+                            <div class="sync-owner">Owner: <span id="mutexOwner" class="code-val">None</span></div>
+                            <div class="sync-waiters-label">Wait Queue (FIFO):</div>
+                            <div class="sync-waiters-list" id="mutexWaitersList">
+                                <span class="text-muted">Empty</span>
+                            </div>
+                        </div>
+
+                        <!-- Condvars -->
+                        <div class="sync-card" id="condNotFullCard">
+                            <div class="sync-card-header">
+                                <div class="sync-name">uthread_cond_t (c_not_full)</div>
+                                <span class="sync-status status-cond">Mesa-Style</span>
+                            </div>
+                            <div class="sync-waiters-label">Waiters Queue:</div>
+                            <div class="sync-waiters-list" id="condNotFullWaiters">
+                                <span class="text-muted">Empty</span>
+                            </div>
+                        </div>
+
+                        <div class="sync-card" id="condNotEmptyCard">
+                            <div class="sync-card-header">
+                                <div class="sync-name">uthread_cond_t (c_not_empty)</div>
+                                <span class="sync-status status-cond">Mesa-Style</span>
+                            </div>
+                            <div class="sync-waiters-label">Waiters Queue:</div>
+                            <div class="sync-waiters-list" id="condNotEmptyWaiters">
+                                <span class="text-muted">Empty</span>
+                            </div>
+                        </div>
+
+                        <!-- Semaphore -->
+                        <div class="sync-card" id="semCard">
+                            <div class="sync-card-header">
+                                <div class="sync-name">uthread_sem_t (sem1)</div>
+                                <span class="sync-status status-sem" id="semValueBadge">Value: 1</span>
+                            </div>
+                            <div class="sync-owner">Capacity: <span id="semCapacity" class="code-val">1</span></div>
+                            <div class="sync-waiters-label">Blocked Waiters:</div>
+                            <div class="sync-waiters-list" id="semWaitersList">
+                                <span class="text-muted">Empty</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Execution Timeline / Gantt Chart -->
+                <div class="panel glass-panel timeline-panel">
+                    <div class="panel-header">
+                        <div class="panel-title">
+                            <span class="panel-icon">📊</span> Thread Execution Timeline (Gantt Trace)
+                        </div>
+                        <div class="timeline-legend">
+                            <span class="legend-item"><span class="legend-box" style="background: #38bdf8;"></span> T1</span>
+                            <span class="legend-item"><span class="legend-box" style="background: #a855f7;"></span> T2</span>
+                            <span class="legend-item"><span class="legend-box" style="background: #ec4899;"></span> T3</span>
+                            <span class="legend-item"><span class="legend-box" style="background: #10b981;"></span> T4</span>
+                        </div>
+                    </div>
+                    <div class="timeline-track-container" id="timelineTracks">
+                        <!-- Rendered dynamically -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column: TCB Inspector & Logs/Terminal -->
+            <div class="side-column">
+                <!-- TCB Inspector -->
+                <div class="panel glass-panel tcb-panel">
+                    <div class="panel-header">
+                        <div class="panel-title">
+                            <span class="panel-icon">🗂️</span> Thread Control Blocks (TCBs)
+                        </div>
+                        <div class="panel-badge count-badge" id="tcbCountBadge">0 TCBs</div>
+                    </div>
+                    <div class="tcb-cards-container" id="tcbCardsList">
+                        <!-- Rendered dynamically -->
+                    </div>
+                </div>
+
+                <!-- Event Logs & Real Terminal -->
+                <div class="panel glass-panel logs-panel">
+                    <div class="panel-header tabs-header">
+                        <div class="tab-buttons">
+                            <button class="tab-btn active" id="tabEventsBtn">Kernel Events Trace</button>
+                            <button class="tab-btn" id="tabTerminalBtn">Live C Binary Console</button>
+                        </div>
+                        <button class="btn btn-xs btn-ghost" id="btnClearLogs">Clear</button>
+                    </div>
+                    <div class="tab-content">
+                        <!-- Events Tab -->
+                        <div class="tab-pane active" id="paneEvents">
+                            <div class="log-stream" id="eventLogStream">
+                                <div class="log-entry log-info">[00] Kernel: System ready. Select scenario and click Play.</div>
+                            </div>
+                        </div>
+                        <!-- Terminal Tab -->
+                        <div class="tab-pane" id="paneTerminal">
+                            <div class="terminal-container" id="terminalOutput">
+                                <div class="terminal-line text-cyan">$ ./ex1_basic</div>
+                                <div class="terminal-line text-muted">Click 'Run C Binary' to execute live on Linux POSIX ucontext runtime.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- Custom Thread Modal -->
+        <div class="modal-backdrop" id="customThreadModal" style="display: none;">
+            <div class="modal-box glass-panel">
+                <div class="modal-header">
+                    <div class="modal-title">Create Custom User Thread</div>
+                    <button class="modal-close" id="btnCloseModal">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Thread Name</label>
+                        <input type="text" id="modalThreadName" class="styled-input" placeholder="e.g. Worker Alpha" value="Worker Alpha">
+                    </div>
+                    <div class="form-group">
+                        <label>Compute Burst Length (Ticks)</label>
+                        <input type="number" id="modalBurst" class="styled-input" min="1" max="10" value="3">
+                    </div>
+                    <div class="form-group">
+                        <label>Number of Voluntary Yields</label>
+                        <input type="number" id="modalYields" class="styled-input" min="0" max="5" value="2">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" id="btnCancelModal">Cancel</button>
+                    <button class="btn btn-primary" id="btnAddThreadSubmit">Add to System</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

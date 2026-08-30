@@ -57,11 +57,20 @@ uthreads/
 │   ├── context.c
 │   ├── scheduler.c
 │   └── uthread.c
-└── examples/
-    ├── ex1_basic.c              Cooperative round-robin
-    ├── ex2_producer_consumer.c  Mutex + condvar bounded buffer
-    ├── ex3_preemption.c         SIGALRM preemption + semaphore
-    └── ex4_join.c               uthread_join with return values
+├── examples/
+│   ├── ex1_basic.c              Cooperative round-robin
+│   ├── ex2_producer_consumer.c  Mutex + condvar bounded buffer
+│   ├── ex3_preemption.c         SIGALRM preemption + semaphore
+│   └── ex4_join.c               uthread_join with return values
+├── tests/
+│   └── test_suite.c             Automated unit/integration tests
+├── backend/
+│   ├── server.py                Python HTTP & SSE API server
+│   └── kernel_engine.py         Interactive kernel simulation engine
+└── frontend/
+    ├── index.html               Visualizer Dashboard UI
+    ├── index.css                Modern cyber dark theme & styling
+    └── app.js                   Live client state & Gantt charts
 ```
 
 ### Module responsibilities (the "microkernel" separation)
@@ -256,3 +265,26 @@ int main(void) {
 - **Stack size** — each thread gets a 256 KB stack by default
   (`UTHREAD_DEFAULT_STACK_SIZE` in `tcb.h`); the scheduler's own stack
   is likewise 256 KB. Adjust for deeply recursive workloads.
+
+---
+
+## 8. Interactive Web Dashboard & Visualizer
+
+A web-based dashboard and scheduling debugger is included to visualize thread lifecycles, intrusive FIFO queues, context switches, synchronization wait queues, and preemption ticks in real time.
+
+### Starting the Visualizer
+
+```bash
+python backend/server.py
+```
+
+Then open `http://localhost:8080` in your web browser.
+
+### Key Visualizer Features
+
+- **TCB Inspector**: Real-time thread control blocks with state badges (`READY`, `RUNNING`, `BLOCKED`, `ZOMBIE`, `TERMINATED`).
+- **Intrusive FIFO Queues**: Animated Ready Queue, Mutex Wait Queue, and Condition Variable Wait Queues.
+- **CPU & Context Switch Core**: Shows active thread execution, `sched_ctx` swaps, and preemption timer countdown.
+- **Gantt Timeline**: Visual trace of thread execution bursts and interleaving.
+- **Real-Time Terminal**: Streams live execution logs directly from compiled Linux C binaries via Server-Sent Events (SSE).
+- **Custom Thread Lab**: Interactively build custom thread workloads, adjust quantum slices, and step through scheduling decisions.
