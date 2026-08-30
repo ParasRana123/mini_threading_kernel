@@ -14,12 +14,14 @@ static tcb_t       *all_threads[MAX_THREADS];
 static int          all_count = 0;
 
 static tcb_t        *current = NULL;
-static ucontext_t    sched_ctx;  
-static ucontext_t    main_ctx;    
+static ucontext_t    sched_ctx;
+static ucontext_t    main_ctx;
 static char          *sched_stack = NULL;
 static uthread_t     tid_counter = 1;
 
-static int quantum_usec = 0;
+static int           preemption_enabled = 0;
+static int           quantum_usec = 0;
+
 static void scheduler_loop(void);
 
 void scheduler_init(void)
@@ -28,7 +30,12 @@ void scheduler_init(void)
     all_count   = 0;
     current     = NULL;
     tid_counter = 1;
-    sched_stack = malloc(SCHED_STACK_SIZE);
+    preemption_enabled = 0;
+    quantum_usec = 0;
+
+    if (!sched_stack) {
+        sched_stack = malloc(SCHED_STACK_SIZE);
+    }
     getcontext(&sched_ctx);
     sched_ctx.uc_stack.ss_sp   = sched_stack;
     sched_ctx.uc_stack.ss_size = SCHED_STACK_SIZE;
@@ -38,14 +45,22 @@ void scheduler_init(void)
 
 void scheduler_cleanup(void)
 {
+    scheduler_disable_preemption();
+
     for (int i = 0; i < all_count; i++) {
-        tcb_destroy(all_threads[i]);
-        all_threads[i] = NULL;
+        if (all_threads[i]) {
+            tcb_destroy(all_threads[i]);
+            all_threads[i] = NULL;
+        }
     }
     all_count = 0;
+    queue_init(&ready_q);
+    current = NULL;
 
-    free(sched_stack);
-    sched_stack = NULL;
+    if (sched_stack) {
+        free(sched_stack);
+        sched_stack = NULL;
+    }
 }
 
 uthread_t scheduler_alloc_tid(void)
@@ -65,13 +80,22 @@ void scheduler_register(tcb_t *t)
 tcb_t *scheduler_find(uthread_t tid)
 {
     for (int i = 0; i < all_count; i++) {
-        if (all_threads[i]->tid == tid) return all_threads[i];
+        if (all_threads[i] && all_threads[i]->tid == tid) {
+            return all_threads[i];
+        }
     }
     return NULL;
 }
 
-tcb_t *scheduler_current(void) { return current; }
-int    scheduler_thread_count(void) { return all_count; }
+tcb_t *scheduler_current(void)
+{
+    return current;
+}
+
+int scheduler_thread_count(void)
+{
+    return all_count;
+}
 
 void scheduler_add_ready(tcb_t *t)
 {
@@ -83,6 +107,7 @@ void scheduler_yield_to_next(tstate_t new_state_for_current)
 {
     tcb_t *self = current;
     if (!self) return;
+
     self->state = new_state_for_current;
     if (new_state_for_current == TS_READY) {
         queue_push(&ready_q, self);
@@ -93,8 +118,11 @@ void scheduler_yield_to_next(tstate_t new_state_for_current)
 static int any_thread_alive(void)
 {
     for (int i = 0; i < all_count; i++) {
+        if (!all_threads[i]) continue;
         tstate_t s = all_threads[i]->state;
-        if (s == TS_READY || s == TS_RUNNING || s == TS_BLOCKED) return 1;
+        if (s == TS_READY || s == TS_RUNNING || s == TS_BLOCKED) {
+            return 1;
+        }
     }
     return 0;
 }
@@ -104,15 +132,29 @@ static void scheduler_loop(void)
     for (;;) {
         if (queue_empty(&ready_q)) {
             if (!any_thread_alive()) {
+                scheduler_disable_preemption();
                 current = NULL;
-                setcontext(&main_ctx); 
+                setcontext(&main_ctx);
             }
-            fprintf(stderr,
-                "[uthread] scheduler: no ready thread but %d thread(s) still "
-                "blocked -- likely deadlock\n", all_count);
+
+            int blocked_count = 0;
+            for (int i = 0; i < all_count; i++) {
+                if (all_threads[i] && all_threads[i]->state == TS_BLOCKED) {
+                    blocked_count++;
+                }
+            }
+
+            if (blocked_count > 0) {
+                fprintf(stderr,
+                    "[uthread] scheduler: no ready thread but %d thread(s) still "
+                    "blocked -- likely deadlock\n", blocked_count);
+            }
+
+            scheduler_disable_preemption();
             current = NULL;
             setcontext(&main_ctx);
         }
+
         tcb_t *next = queue_pop(&ready_q);
         current = next;
         next->state = TS_RUNNING;
@@ -122,6 +164,14 @@ static void scheduler_loop(void)
 
 void scheduler_run(void)
 {
+    if (preemption_enabled && quantum_usec > 0) {
+        struct itimerval timer;
+        timer.it_value.tv_sec  = quantum_usec / 1000000;
+        timer.it_value.tv_usec = quantum_usec % 1000000;
+        timer.it_interval      = timer.it_value;
+        setitimer(ITIMER_REAL, &timer, NULL);
+    }
+
     swapcontext(&main_ctx, &sched_ctx);
     current = NULL;
 }
@@ -137,6 +187,7 @@ static void alarm_handler(int signo)
 void scheduler_enable_preemption(int usec)
 {
     quantum_usec = usec;
+    preemption_enabled = 1;
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -154,6 +205,7 @@ void scheduler_enable_preemption(int usec)
 
 void scheduler_disable_preemption(void)
 {
+    preemption_enabled = 0;
     struct itimerval timer;
     memset(&timer, 0, sizeof(timer));
     setitimer(ITIMER_REAL, &timer, NULL);

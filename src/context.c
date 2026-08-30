@@ -1,9 +1,9 @@
 #include "context.h"
 #include "scheduler.h"
+#include "uthread.h"
 #include <stdlib.h>
 
-void uthread_exit(void *retval);
-static void trampoline(void){
+static void trampoline(void) {
     tcb_t *self = scheduler_current();
     void  *ret  = NULL;
     if (self && self->func) {
