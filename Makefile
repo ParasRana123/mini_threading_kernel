@@ -10,7 +10,7 @@ LIB     = libuthread.a
 EXAMPLES = ex1_basic ex2_producer_consumer ex3_preemption ex4_join
 TEST_BIN = test_runner
 
-.PHONY: all lib examples test clean
+.PHONY: all lib examples test test-py test-all clean
 
 all: lib examples
 
@@ -38,6 +38,11 @@ ex4_join: examples/ex4_join.c $(LIB)
 
 test: $(TEST_BIN)
 	./$(TEST_BIN)
+
+test-py:
+	python3 -m unittest tests/test_simulation_and_server.py -v
+
+test-all: test test-py
 
 $(TEST_BIN): tests/test_suite.c $(LIB)
 	$(CC) $(CFLAGS) $< -L. -luthread -o $@

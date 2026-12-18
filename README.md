@@ -27,7 +27,7 @@ Build      : GNU Make + gcc
 - **Memory-Efficient Stack Compaction (32x Compaction)** — Default **256 KB stack allocation per thread** (`UTHREAD_DEFAULT_STACK_SIZE`), enabling 1,024 active threads within ~262 MB virtual memory (compared to default 8 MB OS `pthread` stacks).
 - **Comprehensive Synchronization Primitives (4 Primitives)** — Non-recursive Mutex (`uthread_mutex_t`), Counting Semaphores (`uthread_sem_t`), Mesa-Style Condition Variables (`uthread_cond_t` with `signal` and `broadcast`), and Thread Join (`uthread_join` with return value collection)—all featuring **zero-allocation $O(1)$ wait/signal queues**.
 - **Microsecond-Granularity Preemptive Slicing** — Configurable interval timer via POSIX `setitimer(ITIMER_REAL)` / `SIGALRM` (e.g. $10,000\ \mu\text{s} = 10\text{ ms}$ quantum slice) with atomic `sigprocmask` critical section protection.
-- **100% Automated Test Coverage (8 Test Suites)** — 8 comprehensive automated test suites verifying race condition elimination, trylock contention, semaphore credit passing, condvar broadcast, join ordering, and multi-cycle lifecycle resets.
+- **Comprehensive Automated Test Suite (25 Tests: 15 C Suites + 10 Python Tests)** — Automated verification across **thread scheduling**, **synchronization primitives**, and **concurrent execution scenarios**, plus Python simulation & HTTP API tests wired into GitHub Actions CI.
 
 ---
 
@@ -45,14 +45,14 @@ Build      : GNU Make + gcc
 | **Thread Control Block (TCB)** | **~1 KB struct overhead** | Stores `ucontext_t` (936B), state, stack ptr, retval, and intrusive links |
 | **Synchronization Primitives** | **4 Primitives** (Mutex, Sem, Cond, Join) | Full POSIX-like concurrency toolkit with Mesa-style condition variables |
 | **Signal Safety Guarantee** | **100% Atomic Masking** | `sigprocmask(SIG_BLOCK, &g_timer_mask, ...)` prevents signal reentrancy |
-| **Automated Test Validation** | **8 / 8 Test Suites Passing (100%)** | Validates cooperative, preemptive, race-free, and lifecycle guarantees |
+| **Automated Test Validation** | **25 / 25 Passing (15 C + 10 Py, 100%)** | Validates scheduling, sync primitives, concurrent stress scenarios, simulation & API |
 | **Total Codebase Scope** | **~4,000 LOC** across C, Python, JS | Modular C kernel (786 LOC), Python sim (774 LOC), Frontend (1,804 LOC) |
 
 ### Resume Bullet Points (Ready-to-Use)
 
 > - **Designed and implemented a microkernel-style user-level threading runtime (N:1) in C** on POSIX `ucontext`, supporting **1,024 concurrent threads** with **$O(1)$ round-robin scheduling** and **$0$ OS syscall overhead per context switch** (~10–20x lower latency vs kernel threads).
 > - **Built a suite of 4 zero-allocation synchronization primitives** (Mutex, Semaphore, Mesa Condvars, Join with return values) backed by intrusive FIFO wait queues, delivering strict **$O(1)$ wait/signal operations**.
-> - **Engineered microsecond-level preemption (`SIGALRM` + `setitimer`)** with atomic signal masking (`sigprocmask`), eliminating race conditions in critical sections across an **8-stage automated test suite (100% pass rate)**.
+> - **Engineered microsecond-level preemption (`SIGALRM` + `setitimer`)** with atomic signal masking (`sigprocmask`), eliminating race conditions in critical sections across a **15-suite C + 10-test Python automated test suite (100% pass rate)**.
 > - **Developed an interactive full-stack debugging visualizer** (Python SSE + Vanilla JS/CSS, ~4,000 LOC total) enabling real-time TCB inspection, intrusive queue animations, Gantt chart execution tracing, and live C binary log streaming.
 
 ---
@@ -61,6 +61,9 @@ Build      : GNU Make + gcc
 
 ```
 uthreads/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 GitHub Actions CI (build + C & Python tests)
 ├── Makefile
 ├── README.md
 ├── include/
@@ -82,7 +85,8 @@ uthreads/
 │   ├── ex3_preemption.c         SIGALRM preemption + semaphore
 │   └── ex4_join.c               uthread_join with return values
 ├── tests/
-│   └── test_suite.c             Automated unit/integration tests
+│   ├── test_suite.c               15 automated C kernel test suites
+│   └── test_simulation_and_server.py  10 automated Python simulation & API tests
 ├── backend/
 │   ├── server.py                Python HTTP & SSE API server
 │   └── kernel_engine.py         Interactive kernel simulation engine
@@ -207,15 +211,29 @@ Run the zero-dependency interactive terminal CLI to run tests, step tick-by-tick
 python cli.py
 ```
 
-### 6.2 Running the Automated Test Suite (8 Test Stages)
+### 6.2 Automated Testing & CI Verification (25 Tests Total)
 
-Execute all 8 unit and integration tests verifying concurrency primitives and lifecycle invariants:
+The project includes a two-tier automated test suite covering **thread scheduling**, **synchronization primitives**, and **concurrent execution scenarios**, executed automatically on every push via [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 
 ```bash
-./test_runner
-# or via make:
-make test
+make test          # Compile & run all 15 C kernel test suites (./test_runner)
+make test-py       # Run all 10 Python simulation & HTTP API unit tests
+make test-all      # Run the full automated test suite (25 / 25 tests)
 ```
+
+#### C Kernel Test Suites (`tests/test_suite.c` — 15 / 15 Passing)
+
+| Category | Test Suites | What Is Verified |
+|---|---|---|
+| **Thread Scheduling** | `test_sched_cooperative_round_robin`, `test_sched_dynamic_spawn_and_exit`, `test_sched_preemptive_interleaving`, `test_sched_high_concurrency`, `test_sched_queue_invariants` | Strict FIFO round-robin order & `uthread_self()` identity; runtime thread spawning & `uthread_exit()` vs implicit return; true `SIGALRM` preemptive CPU interleaving; 256-thread concurrent execution & join; intrusive `tqueue_t` push/pop/remove invariants. |
+| **Synchronization Primitives** | `test_sync_mutex_exclusion_and_fifo`, `test_sync_mutex_trylock_and_errors`, `test_sync_semaphore_pool_and_rendezvous`, `test_sync_condvar_signal_and_broadcast`, `test_sync_join_paths_and_errors` | Race-free mutex increments (800/800) & FIFO waiter wakeup; `trylock`/`destroy`/NULL error guards; counting resource pool bounds (`<= 3` active) & zero-init rendezvous; Mesa condvar `signal` vs `broadcast` predicate recheck; `uthread_join` zombie fast-path, blocked slow-path, duplicate joiner, and self-join rejection. |
+| **Concurrent Execution Scenarios** | `test_concurrent_bounded_buffer`, `test_concurrent_barrier_phases`, `test_concurrent_pipeline`, `test_concurrent_preemption_with_sync`, `test_lifecycle_repeat` | 3-producer / 3-consumer bounded buffer (60 items, exact checksum match, capacity invariant); reusable 5-thread / 4-round phase barrier; 3-stage producer-transformer-aggregator pipeline; mixed CPU-hog + mutex + semaphore stress test under active 2ms `SIGALRM` preemption; 5 repeated `init`/`run`/`shutdown` lifecycle cycles. |
+
+#### Python Simulation & Server API Tests (`tests/test_simulation_and_server.py` — 10 / 10 Passing)
+
+- **Scheduling & Preemption Simulation**: Verifies cooperative FIFO completion, quantum-driven `PREEMPTION` events, semaphore accounting, and custom workload parameters in `KernelSimulation`.
+- **Synchronization & Deadlock Detection**: Verifies bounded-buffer producer-consumer completion, `uthread_join` blocking/return propagation, and automatic `DEADLOCK` detection on non-recursive mutex re-locking.
+- **HTTP / JSON / Static API**: Spins up `ThreadingKernelHandler` on an ephemeral port to validate `/api/scenarios`, `/api/simulate` across all 5 scenarios, `404` handling, and static frontend delivery.
 
 ### 6.3 Running Standalone C Examples
 

@@ -485,6 +485,7 @@ class KernelSimulation:
                 if sem["value"] < 0:
                     sem["waiters"].append(cur["tid"])
                     cur["state"] = "TS_BLOCKED"
+                    cur["pc"] += 1
                     self.logs.append({
                         "tick": self.tick,
                         "level": "SYNC",
@@ -577,7 +578,8 @@ def execute_c_binary(binary_name="ex1_basic"):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            bufsize=1
+            bufsize=1,
+            cwd=os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
         )
         for line in iter(proc.stdout.readline, ''):
             if line:

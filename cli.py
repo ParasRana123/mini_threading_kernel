@@ -46,7 +46,7 @@ def print_banner():
 
 
 def run_c_test_suite():
-    print(f"\n{BOLD}{BLUE}=== Running 8-Stage C Automated Test Suite ==={RESET}\n")
+    print(f"\n{BOLD}{BLUE}=== Running 15-Suite C Automated Test Suite ==={RESET}\n")
     found = False
     
     # Try WSL if on Windows, or direct execution if Linux
@@ -230,7 +230,7 @@ def print_resume_metrics():
   {BOLD}5. Synchronization:{RESET}         4 Primitives (Mutex, Semaphore, CondVar, Join)
   {BOLD}6. Synchronization Cost:{RESET}     $O(1)$ zero-allocation intrusive wait queues
   {BOLD}7. Signal Masking Safety:{RESET}   100% race-free critical sections (sigprocmask)
-  {BOLD}8. Automated Test Suite:{RESET}    8 / 8 Test Suites Passing (100% Pass Rate)
+  {BOLD}8. Automated Test Suite:{RESET}    25 / 25 Passing (15 C Suites + 10 Python Tests)
   {BOLD}9. Full-Stack Codebase:{RESET}     ~4,000 Lines of Code across C, Python, & JS
 {BOLD}{CYAN}========================================================================{RESET}
 """)
@@ -241,7 +241,7 @@ def main_menu():
     while True:
         clear_screen()
         print_banner()
-        print("  [1] 🧪 Run Comprehensive C Test Suite (8 Test Stages)")
+        print("  [1] 🧪 Run Comprehensive C Test Suite (15 Test Suites)")
         print("  [2] 🚀 Run C Example Program (ex1_basic)")
         print("  [3] 🚀 Run C Example Program (ex2_producer_consumer)")
         print("  [4] 🚀 Run C Example Program (ex3_preemption)")

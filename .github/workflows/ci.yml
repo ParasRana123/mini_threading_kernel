@@ -1,0 +1,29 @@
+name: Automated Tests & Build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build static library and C examples
+        run: make all
+
+      - name: Run C kernel automated test suite (15 suites)
+        run: make test
+
+      - name: Run Python simulation and API automated tests
+        run: make test-py
